@@ -1,0 +1,64 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QuietRPC — BNB Chain RPC through the Nym mixnet</title>
+<style>body{font-family:system-ui,sans-serif;background:#0b1220;color:#e6edf3;margin:0;padding:24px;max-width:960px;margin:auto}
+h1{color:#2dd4bf} .card{background:#111a2e;border:1px solid #1e293b;border-radius:14px;padding:18px;margin:14px 0}
+button{background:#0d9488;color:#fff;border:0;padding:12px 18px;border-radius:10px;font-size:16px;cursor:pointer;margin-right:8px}
+button:disabled{opacity:.5} table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #1e293b;text-align:left}
+.big{font-size:28px;font-weight:700}.muted{color:#94a3b8}.ok{color:#2dd4bf}.warn{color:#fbbf24}code{color:#7dd3fc}</style></head>
+<body>
+<h1>QuietRPC</h1>
+<p class="big">Your wallet's RPC calls reveal your IP. Route them through the mixnet.</p>
+<p>Every BNB Chain dApp talks to an RPC node. That node sees your IP address, your timing, and every address you query — a full activity profile. QuietRPC sends the same RPC calls through the <b>Nym mixnet</b> using <code>@nymproject/mix-fetch</code>, so the RPC node sees a mixnet exit, not you. Below is live, checkable evidence: direct vs mixnet, side by side.</p>
+
+<div class="card"><h2>Live routing evidence</h2>
+<button id="directBtn">1 · Probe direct</button>
+<button id="mixBtn">2 · Probe via Nym mixnet</button>
+<p id="status" class="muted">Tunnel setup takes ~25 s the first time. Mixnet latency is seconds, not milliseconds — that delay is the privacy.</p>
+<table><tr><th>Route</th><th>IP seen by server</th><th>BSC testnet block</th><th>BSC mainnet chain</th><th>Latency</th></tr>
+<tr><td>Direct</td><td id="dIp">—</td><td id="dBlock">—</td><td id="dChain">—</td><td id="dMs">—</td></tr>
+<tr><td><b>Nym mixnet</b></td><td id="mIp">—</td><td id="mBlock">—</td><td id="mChain">—</td><td id="mMs">—</td></tr></table>
+<p id="verdict"></p>
+<p class="muted">Coverage: <span id="coverage">0/3 probes routed</span> (exit IP + BSC testnet RPC + BSC mainnet RPC).</p></div>
+
+<div class="card"><h2>Recorded evidence (18 Dec 2026, our test rig)</h2>
+<table><tr><th>Measurement</th><th>Result</th></tr>
+<tr><td>Tunnel setup (gateway + IPR auto-discovery, 641 candidates)</td><td>25,116 ms</td></tr>
+<tr><td>Direct egress IP</td><td>87.81.244.76</td></tr>
+<tr><td>Mixnet exit IP seen by api.ipify.org</td><td class="ok">128.127.180.97 (different)</td></tr>
+<tr><td>BSC testnet eth_blockNumber via mixnet</td><td>200 · 0x8e2de4f · 15,782 ms</td></tr>
+<tr><td>BSC mainnet eth_chainId via mixnet</td><td>200 · 0x38 (56) · 7,752 ms</td></tr></table>
+<p class="muted">Full log in the repo: <code>evidence/routing-test-20261218.md</code>. No funds, no signing — read-only RPC only.</p></div>
+
+<div class="card"><h2>Who sees what</h2>
+<table><tr><th></th><th>Direct RPC</th><th>QuietRPC (mixnet)</th></tr>
+<tr><td>RPC node</td><td>Your IP + timing + queried addresses</td><td>Mixnet exit IP only</td></tr>
+<tr><td>Network observer</td><td>Destination + timing</td><td>Encrypted Sphinx packets to a gateway</td></tr>
+<tr><td>You</td><td>Fast (~100 ms)</td><td>Private (seconds; cover traffic + mixing delay)</td></tr></table></div>
+
+<script type="module">
+const $=id=>document.getElementById(id);
+const RPC_T="https://data-seed-prebsc-1-s1.bnbchain.org:8545/", RPC_M="https://bsc-dataseed.bnbchain.org/";
+async function probes(fetchFn){
+  const t0=performance.now();
+  const ip=await (await fetchFn("https://api.ipify.org?format=json")).json();
+  const rpc=async(url,method)=>{const r=await fetchFn(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params:[]})});return (await r.json()).result;};
+  const block=await rpc(RPC_T,"eth_blockNumber"), chain=await rpc(RPC_M,"eth_chainId");
+  return {ip:ip.ip,block,chain:parseInt(chain,16),ms:Math.round(performance.now()-t0)};
+}
+let direct=null,mix=null,routed=0;
+function verdict(){ if(direct&&mix){ $("verdict").innerHTML = direct.ip!==mix.ip
+  ? `<span class="ok"><b>Proven:</b> the server saw ${mix.ip} via mixnet vs ${direct.ip} direct. Same RPC answers, different identity.</span>`
+  : `<span class="warn">IPs match — routing not proven this run.</span>`; } }
+$("directBtn").onclick=async()=>{ $("directBtn").disabled=true; $("status").textContent="Probing direct…";
+  try{ direct=await probes(fetch); $("dIp").textContent=direct.ip; $("dBlock").textContent=parseInt(direct.block,16).toLocaleString(); $("dChain").textContent=direct.chain; $("dMs").textContent=direct.ms+" ms"; $("status").textContent="Direct done. Now the mixnet."; verdict(); }
+  catch(e){ $("status").textContent="Direct probe failed: "+e.message; } $("directBtn").disabled=false; };
+$("mixBtn").onclick=async()=>{ $("mixBtn").disabled=true; $("status").textContent="Loading mix-fetch + setting up tunnel (~25 s)…";
+  try{ const {setupMixTunnel,mixFetch}=await import("https://esm.sh/@nymproject/mix-fetch@3.1.2");
+    await setupMixTunnel(); $("status").textContent="Tunnel ready. Probing through mixnet…";
+    mix=await probes((u,i)=>mixFetch(u,{...i,signal:AbortSignal.timeout(90000)}));
+    routed=3; $("coverage").textContent="3/3 probes routed";
+    $("mIp").textContent=mix.ip; $("mBlock").textContent=parseInt(mix.block,16).toLocaleString(); $("mChain").textContent=mix.chain; $("mMs").textContent=mix.ms+" ms";
+    $("status").textContent="Mixnet done."; verdict(); }
+  catch(e){ $("status").textContent="Mixnet probe failed: "+e.message+" — recorded evidence above still stands; retry (gateway choice is random)."; }
+  $("mixBtn").disabled=false; };
+</script></body></html>

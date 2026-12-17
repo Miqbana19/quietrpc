@@ -1,0 +1,16 @@
+import {handler} from "./app/server.mjs"; import http from "node:http";
+const srv=http.createServer(handler); await new Promise(r=>srv.listen(0,r));
+const base=`http://127.0.0.1:${srv.address().port}`; let pass=0,total=0;
+const check=(name,cond)=>{total++; if(cond)pass++; console.log(name,cond);};
+const home=await (await fetch(base+"/")).text();
+check("home 200 + title", home.includes("QuietRPC"));
+check("evidence panel", home.includes("128.127.180.97"));
+check("who-sees-what", home.includes("Who sees what"));
+check("mix-fetch wired", home.includes("mix-fetch@3.1.2")&&home.includes("setupMixTunnel"));
+check("coverage meter", home.includes("coverage"));
+const health=await (await fetch(base+"/api/health")).json();
+check("health ok", health.ok===true&&health.track==="Nym");
+import fs from "node:fs";
+check("evidence file", fs.existsSync("evidence/routing-test-20261218.md"));
+check("logo+video present", fs.existsSync("public/logo.png")&&fs.existsSync("public/quietrpc-pitch.mp4"));
+console.log(`${pass}/${total}`); srv.close(); process.exit(pass===total?0:1);
